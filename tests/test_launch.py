@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,7 @@ import tempfile
 import time
 from unittest.mock import patch
 import unittest
+import zipfile
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +19,35 @@ KEY = "demo-key-test-only"
 
 
 class Tests(unittest.TestCase):
+    def test_installer_search_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            local = root / "installer/Codex-Win64.zip"
+            local.parent.mkdir()
+            shared = root / "shared.zip"
+            checksum = local.with_suffix(".zip.sha256")
+            with patch.object(api, "ARCHIVE", local), patch.object(api, "SHARED_ARCHIVE", shared):
+                def install_to(name):
+                    return api.install(root / name, lambda *_: None)
+
+                with self.assertRaisesRegex(api.LaunchError, "installer/Codex-Win64.zip.*shared.zip"):
+                    install_to("missing")
+                data = b"test runtime"
+                digest = hashlib.sha256(data).hexdigest()
+                with zipfile.ZipFile(local, "w") as package:
+                    for name in api.REQUIRED:
+                        package.writestr(name, data)
+                    package.writestr("payload.sha256", "".join(
+                        f"{digest}  {name}\n" for name in api.REQUIRED))
+                checksum.write_text(hashlib.sha256(local.read_bytes()).hexdigest(), "ascii")
+                shared.write_bytes(b"wrong package")
+                self.assertEqual(install_to("first"), root / "first")
+                local.replace(shared)
+                self.assertEqual(install_to("second"), root / "second")
+                local.write_bytes(b"corrupt")
+                with self.assertRaisesRegex(api.LaunchError, "SHA-256"):
+                    install_to("invalid")
+
     def test_prepare_syncs_before_model_lookup(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "主目录"

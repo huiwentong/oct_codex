@@ -1,6 +1,6 @@
 ﻿$ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-foreach ($relative in 'bin\oct-codex.cmd','scripts\Start-Codex.ps1','scripts\launcher.py','scripts\backend.py','scripts\Gateway.ps1','installer\Codex-Win64.zip','installer\Codex-Win64.zip.sha256','Knowledge\InstallMD.ps1','Knowledge\AGENTS.md') {
+foreach ($relative in 'bin\oct-codex.cmd','scripts\Start-Codex.ps1','scripts\launcher.py','scripts\backend.py','scripts\Gateway.ps1','installer\Codex-Win64.zip.sha256','Knowledge\InstallMD.ps1','Knowledge\AGENTS.md') {
     if (![IO.File]::Exists((Join-Path $root $relative))) { throw "Missing $relative" }
 }
 if ($env:REZ_BUILD_INSTALL -eq '1') {

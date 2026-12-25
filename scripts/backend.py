@@ -16,6 +16,7 @@ import requests
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent
 ARCHIVE = ROOT / "installer" / "Codex-Win64.zip"
+SHARED_ARCHIVE = Path("Z:/pipeline_log/resource/codex_install/Codex-Win64.zip")
 DEFAULT = "TokenSwitch/gpt-6.3-astra"
 ENDPOINT = "http://192.168.16.66/v1/models"
 EFFORTS = ("low", "medium", "high")
@@ -68,16 +69,28 @@ def ps(script, args=(), payload=None, timeout=60, home=None):
     return proc.stdout.decode("utf-8-sig").strip()
 
 
-def install(dest, progress, archive=ARCHIVE):
+def install(dest, progress, archive=None):
     """Only materialize the runtime. Never write configuration or launch the desktop."""
     dest = local_path(dest)
     if dest.exists():
         if all((dest / name).is_file() for name in REQUIRED):
             return dest
         raise LaunchError(f"安装目录不完整，已保留原文件。请先移走旧目录再试：{dest}")
-    if not archive.is_file():
-        raise LaunchError("缺少 installer/Codex-Win64.zip，请联系管理员补齐离线包。")
-    expected = archive.with_suffix(".zip.sha256").read_text("ascii").strip().lower()
+    local = ARCHIVE if archive is None else archive
+    archive = local
+    if not local.is_file():
+        progress(3, "本地未找到安装包，正在检查 Z 盘")
+        archive = SHARED_ARCHIVE
+        try:
+            if not archive.is_file():
+                raise LaunchError(f"未找到安装包：installer/{local.name} 或 {archive.as_posix()}")
+        except OSError as exc:
+            raise LaunchError(f"本地未找到安装包，无法访问 {archive.as_posix()}") from exc
+    # Pin both sources to the checksum distributed with the launcher.
+    checksum = local.with_suffix(".zip.sha256")
+    if not checksum.is_file():
+        raise LaunchError(f"缺少安装包校验文件：{checksum}")
+    expected = checksum.read_text("ascii").strip().lower()
     dest.parent.mkdir(parents=True, exist_ok=True)
     with archive.open("rb") as stream:
         digest = hashlib.sha256()

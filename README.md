@@ -26,6 +26,6 @@ rez-env oct_codex-0.0.1 -- oct-codex
 
 ## 管理员部署
 
-请分发完整版本目录，包含 installer/Codex-Win64.zip 和对应的 .sha256。该 ZIP 仅含离线程序、运行时和校验清单，不能单独当成启动器使用。ZIP 体积较大，按 .gitignore 排除；使用 Git 部署时需另外复制到 installer 目录。运行时无需写回分发目录。
+首次安装优先读取 `installer/Codex-Win64.zip`，本地缺失时只读访问 `Z:/pipeline_log/resource/codex_install/Codex-Win64.zip`。两处都找不到才报告缺包。两种来源均使用随版本分发的 `installer/Codex-Win64.zip.sha256` 校验，校验失败会停止安装。Git 和 Rez 部署可省略 ZIP，无法访问 Z 盘的机器需将 ZIP 放入 installer 目录。
 在本目录运行 `rez-build -i --prefix "%CD%\dist\rez"` 可构建本地仓库。保留公司依赖仓库的搜索路径，将生成的 dist\rez 加入搜索路径。直接使用源码时将 oct_codex 的父目录加入搜索路径。
 自检命令 `rez-env oct_codex-0.0.1 -- oct-codex -Check` 检查已安装的 Codex 核心是否加载公司规则，不发送模型请求。测试命令 `rez-env oct_codex-0.0.1 -- python -B tests/test_launch.py` 在源码目录运行，模拟模型接口和桌面交接。
