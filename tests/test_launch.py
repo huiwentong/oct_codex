@@ -17,6 +17,34 @@ KEY = "demo-key-test-only"
 
 
 class Tests(unittest.TestCase):
+    def test_prepare_syncs_before_model_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "主目录"
+            home.mkdir()
+            guide = home / "AGENTS.md"
+            guide.touch()
+            override = home / "AGENTS.override.md"
+            override.write_text("个人规则", "utf8")
+            app = {"root": tmp, "store": "store-app", "home": str(home)}
+            run_ps = api.ps
+            def dispatch(script, *args, **kwargs):
+                if script.name == "Start-Codex.ps1":
+                    return json.dumps(app)
+                return run_ps(script, *args, **kwargs)
+            with patch.object(api, "ps", side_effect=dispatch), patch.object(api, "lookup_key") as lookup:
+                for _ in range(2):
+                    api.prepare(lambda *_: None)
+                lookup.assert_not_called()
+            for path in (guide, override):
+                self.assertEqual(path.read_text("utf8").count("<!-- OCT-CULTURE:BEGIN -->"), 1)
+            self.assertTrue(override.read_text("utf8").startswith("个人规则"))
+            self.assertTrue((home / "knowledge/OCT/Houdini.md").is_file())
+
+    def test_sync_rejects_missing_output(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(api, "ps"):
+            with self.assertRaisesRegex(api.LaunchError, "AGENTS.md"):
+                api.sync_knowledge(tmp)
+
     def test_api(self):
         with patch.object(api.requests.Session, 'get') as get:
             get.return_value.status_code = 200

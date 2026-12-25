@@ -125,6 +125,18 @@ def install(dest, progress, archive=ARCHIVE):
     return dest
 
 
+def sync_knowledge(home):
+    guide = Path(home) / "AGENTS.md"
+    try:
+        ps(ROOT / "Knowledge" / "InstallMD.ps1", ["-Target", "Current"],
+           timeout=30, home=str(home))
+        expected = (ROOT / "Knowledge/AGENTS.md").read_text("utf-8-sig").strip()
+        if not expected or expected not in guide.read_text("utf-8-sig"):
+            raise LaunchError(f"全局规则校验失败：{guide}")
+    except (OSError, UnicodeError, LaunchError, subprocess.TimeoutExpired) as exc:
+        raise LaunchError(f"知识库同步或校验失败，请检查目标文件和写入权限：{guide}") from exc
+
+
 def prepare(progress):
     progress(2, "检测本机 Codex")
     app = json.loads(ps(SCRIPTS / "Start-Codex.ps1"))
@@ -135,6 +147,8 @@ def prepare(progress):
         dest = Path(os.environ["LOCALAPPDATA"]) / "OCT-Codex" / "Program"
         app["root"] = str(install(dest, progress))
         app["installed"] = True
+    progress(96, "同步十月文化全局规则和知识库")
+    sync_knowledge(home)
     progress(98, "读取本地设置")
     if (home / "config.toml").is_file():
         config = (home / "config.toml").read_text("utf-8-sig")
@@ -244,8 +258,7 @@ def launch(app, model, effort, progress):
     if model not in models(key):
         raise LaunchError("该模型已不可用，请刷新模型后重新选择。")
     progress(12, "同步十月文化知识库")
-    ps(ROOT / "Knowledge" / "InstallMD.ps1", ["-Target", "Current"],
-       timeout=30, home=home)
+    sync_knowledge(home)
     progress(42, "备份配置并验证模型")
     ps(SCRIPTS / "Gateway.ps1", ["-Action", "Launch", "-HomeDir", home],
        {"key":key, "id":model, "effort":effort, "root":app["root"], "store":app["store"]},
