@@ -2,7 +2,7 @@
 
 ## 启动
 
-Windows x64 制作机需要 Rez 能解析 `python-3.10`、`PySide6`、`requests`、`oct`。不需要 OpenAI SDK。请先完全退出原有的 Codex（含系统托盘），再双击 `bin\oct-codex.cmd`。已配置 Rez 仓库的机器也可执行：
+Windows x64 制作机需要 Rez 能解析 `python-3.10`、`PySide6`、`requests`、`oct`。请先完全退出原有的 Codex（含系统托盘），统一使用下列命令启动（入口为 `bin\oct-codex.cmd`）。
 
 ```bat
 rez-env oct_codex-0.0.1 -- oct-codex
@@ -14,7 +14,7 @@ rez-env oct_codex-0.0.1 -- oct-codex
 4. 选择接口返回的模型，再选 Light、Medium 或 High。优先恢复上次模型，其次是列表中的 TokenSwitch/gpt-6.3-astra。两者都不在时需手动选择。思考等级默认 Medium，三个档位分别写入 low、medium、high。实际能力和配额由网关决定。
 5. 点击「应用配置并启动」。启动器会再次同步并校验全局规则、加密保存个人密钥、备份原配置并更新 config.toml 和模型目录。若有旧实例，请完全退出后再点启动。安装完成后仍应通过本包入口启动，直接运行应用 exe 会跳过上述步骤。
 
-启动器在检测或安装完成后、查询账户和模型前，首次将 Knowledge 同步到对应版本的主目录，并回读 AGENTS.md。同步失败会显示目标文件路径并停止启动。
+启动器在完成安装检测后和启动前各同步一次。目标包括当前用户的离线版、个人版、选中的主目录，以及进程、用户和系统级 CODEX_HOME，重复路径只写一次。只同步公司 Markdown，认证和网关配置仅写入启动目标。同步完成后逐文件回读。启动前还会用当前版本的 CLI 在空目录执行 `debug prompt-input`，确认完整公司指令实际进入提示词，失败则回退网关配置并阻止启动。知识主题由模型按任务读取。系统商店入口和直接运行 EXE 会绕过这些检查。
 
 ## 配置与安全
 

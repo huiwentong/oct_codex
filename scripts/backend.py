@@ -141,12 +141,12 @@ def install(dest, progress, archive=None):
 def sync_knowledge(home):
     guide = Path(home) / "AGENTS.md"
     try:
-        ps(ROOT / "Knowledge" / "InstallMD.ps1", ["-Target", "Current"],
-           timeout=30, home=str(home))
+        ps(ROOT / "Knowledge" / "InstallMD.ps1",
+           ["-Target", "All", "-PrimaryHome", str(home)], timeout=60)
         expected = (ROOT / "Knowledge/AGENTS.md").read_text("utf-8-sig").strip()
         if not expected or expected not in guide.read_text("utf-8-sig"):
             raise LaunchError(f"全局规则校验失败：{guide}")
-    except (OSError, UnicodeError, LaunchError, subprocess.TimeoutExpired) as exc:
+    except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
         raise LaunchError(f"知识库同步或校验失败，请检查目标文件和写入权限：{guide}") from exc
 
 
@@ -272,7 +272,7 @@ def launch(app, model, effort, progress):
         raise LaunchError("该模型已不可用，请刷新模型后重新选择。")
     progress(12, "同步十月文化知识库")
     sync_knowledge(home)
-    progress(42, "备份配置并验证模型")
+    progress(42, "备份配置并验证 Codex 已加载全局规则")
     ps(SCRIPTS / "Gateway.ps1", ["-Action", "Launch", "-HomeDir", home],
        {"key":key, "id":model, "effort":effort, "root":app["root"], "store":app["store"]},
        timeout=90)

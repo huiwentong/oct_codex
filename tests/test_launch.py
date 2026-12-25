@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import shutil
 from pathlib import Path
 import sys
 import tempfile
@@ -19,6 +20,25 @@ KEY = "demo-key-test-only"
 
 
 class Tests(unittest.TestCase):
+    def setUp(self):
+        # Keep every sync target, including user/machine settings, inside this test.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        shutil.copytree(ROOT / "Knowledge", self.base / "Knowledge")
+        installer = self.base / "Knowledge/InstallMD.ps1"
+        script = installer.read_text("utf-8-sig")
+        start = script.index("$offline=Join-Path")
+        end = script.index("    $paths=@", start)
+        script = script[:start] + """if ($Target -eq 'All') {
+    $homes=@($PrimaryHome,"$PSScriptRoot/personal","$PSScriptRoot/offline",
+        "$PSScriptRoot/custom","$PSScriptRoot/CUSTOM/")
+""" + script[end:]
+        installer.write_text(script, "utf-8-sig")
+        root = patch.object(api, "ROOT", self.base)
+        root.start()
+        self.addCleanup(root.stop)
+
     def test_installer_search_order(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -70,6 +90,12 @@ class Tests(unittest.TestCase):
                 self.assertEqual(path.read_text("utf8").count("<!-- OCT-CULTURE:BEGIN -->"), 1)
             self.assertTrue(override.read_text("utf8").startswith("个人规则"))
             self.assertTrue((home / "knowledge/OCT/Houdini.md").is_file())
+            for folder in ("personal", "offline", "custom"):
+                other = self.base / "Knowledge" / folder
+                self.assertEqual((other / "AGENTS.md").read_bytes(), guide.read_bytes())
+                for doc in (ROOT / "Knowledge/knowledge/OCT").glob("*.md"):
+                    self.assertEqual((other / "knowledge/OCT" / doc.name).read_bytes(), doc.read_bytes())
+                self.assertFalse((other / "oct.key").exists())
 
     def test_sync_rejects_missing_output(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(api, "ps"):
@@ -161,6 +187,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(Path(found["root"]),app_root)
             # Replace the final GUI handoff in a test-only script copy.
             (d / "scripts").mkdir()
+            shutil.copytree(ROOT / "Knowledge", d / "Knowledge")
             script=(api.SCRIPTS / "Gateway.ps1").read_text("utf-8-sig")
             script=script.replace("Start-Process -FilePath", "Test-Handoff -FilePath")
             self.assertNotIn("Start-Process",script)
@@ -186,6 +213,11 @@ class Tests(unittest.TestCase):
                     self.assertNotIn(KEY,(home/"oct.key").read_text())
                 with patch.dict(os.environ,{"OCT_FAIL":"1"}):
                     with self.assertRaises(api.LaunchError):
+                        api.launch(info,"Test/b","low",lambda *_:None)
+                    self.assertEqual(text,config.read_text("utf8"))
+                with patch.object(api, "sync_knowledge"):
+                    (home / "AGENTS.md").write_text("unrelated", "utf8")
+                    with self.assertRaisesRegex(api.LaunchError, "全局规则"):
                         api.launch(info,"Test/b","low",lambda *_:None)
                     self.assertEqual(text,config.read_text("utf8"))
 

@@ -18,15 +18,6 @@ function Find-OfflineApp {
         $path=[IO.Path]::GetFullPath($AppRoot)
         if (Test-OfflineApp $path) { return $path }
     }
-    $link=Join-Path ([Environment]::GetFolderPath('DesktopDirectory')) 'OCT Codex Desktop.lnk'
-    if ([IO.File]::Exists($link)) {
-        $shell=New-Object -ComObject WScript.Shell
-        $target=$shell.CreateShortcut($link).TargetPath
-        if ($target -and [IO.Path]::GetFileName($target) -eq 'Desktop.cmd') {
-            $folder=Split-Path $target
-            if (Test-OfflineApp $folder) { return $folder }
-        }
-    }
     foreach ($folder in "$data\Program","$data\ProgramDesktop-v3","$data\ProgramDesktop-v2","$data\ProgramDesktop",'D:\codex\OCT-Codex-Win64') {
         if (Test-OfflineApp $folder) { return $folder }
     }

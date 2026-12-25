@@ -1,4 +1,5 @@
-﻿param([ValidateSet('Choose','Offline','Personal','Current','Build')][string]$Target='Choose')
+﻿param([ValidateSet('All','Offline','Personal','Current','Build')][string]$Target='All',
+      [string]$PrimaryHome)
 $ErrorActionPreference='Stop'
 function Assert-LocalMDPath([string]$Path) {
     if ($Path -notmatch '^[A-Za-z]:[\\/]' -or $Path -match '^[IW]:') {
@@ -33,16 +34,31 @@ if ($Target -eq 'Build') {
 }
 $offline=Join-Path $env:LOCALAPPDATA 'OCT-Codex\home'
 $personal=Join-Path $HOME '.codex'
-if ($Target -eq 'Choose') {
-    Write-Host "1  OCT 离线版（默认）  $offline"
-    Write-Host "2  个人版  $personal"
-    if ($env:CODEX_HOME) { Write-Host "3  当前 CODEX_HOME  $env:CODEX_HOME" }
-    do { $answer=Read-Host '只更新十月文化 Markdown。选择目录，回车默认 1，Q 退出' }
-    until ($answer -in '','1','2','Q' -or ($answer -eq '3' -and $env:CODEX_HOME))
-    if ($answer -eq 'Q') { return }
-    $Target=switch ($answer) { '2' {'Personal'} '3' {'Current'} default {'Offline'} }
+if ($Target -eq 'All') {
+    $homes=@($PrimaryHome,$offline,$personal,$env:CODEX_HOME,
+        [Environment]::GetEnvironmentVariable('CODEX_HOME','User'),
+        [Environment]::GetEnvironmentVariable('CODEX_HOME','Machine'))
+    $paths=@($homes | Where-Object { $_ } | ForEach-Object {
+        Assert-LocalMDPath $_
+        [IO.Path]::GetFullPath($_).TrimEnd('\')
+    } | Sort-Object -Unique)
+    $items=@('AGENTS.md','AGENTS.override.md','knowledge\OCT','oct-md-backups')
+    $items+=@(Get-ChildItem -LiteralPath "$PSScriptRoot\knowledge\OCT" -File -Filter '*.md' |
+        ForEach-Object { "knowledge\OCT\$($_.Name)" })
+    foreach ($path in $paths) {
+        foreach ($item in $items) { Assert-LocalMDPath (Join-Path $path $item) }
+    }
+    foreach ($path in $paths) {
+        try { & $PSCommandPath -Target Current -PrimaryHome $path }
+        catch {
+            [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+            [Console]::WriteLine("OCT_ERROR 知识库同步失败：$path")
+            throw
+        }
+    }
+    return
 }
-$dest=switch ($Target) { 'Offline' {$offline} 'Personal' {$personal} 'Current' {$env:CODEX_HOME} }
+$dest=switch ($Target) { 'Offline' {$offline} 'Personal' {$personal} 'Current' {if ($PrimaryHome) {$PrimaryHome} else {$env:CODEX_HOME}} }
 if (!$dest -or ![IO.Path]::IsPathRooted($dest)) { throw '无法确定 Codex 主目录。' }
 Assert-LocalMDPath $dest
 $dest=[IO.Path]::GetFullPath($dest)
@@ -106,6 +122,10 @@ try {
             $written+=$name
             if ([IO.File]::Exists("$tmp.previous")) { [IO.File]::Delete("$tmp.previous") }
         } finally { if ([IO.File]::Exists($tmp)) { [IO.File]::Delete($tmp) } }
+    }
+    foreach ($name in $plan.Keys) {
+        $path=Join-Path $dest $name
+        if (![IO.File]::ReadAllText($path,$utf).Equals($plan[$name])) { throw "内容校验失败：$path" }
     }
 } catch {
     foreach ($name in $written) {

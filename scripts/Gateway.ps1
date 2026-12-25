@@ -132,6 +132,30 @@ function Fail-Launch([string]$message) {
     [Console]::WriteLine("OCT_ERROR $message")
     exit 1
 }
+function Test-GlobalInstructions {
+    # Use an empty working directory so a project AGENTS.md cannot satisfy the check.
+    $probe=Join-Path ([IO.Path]::GetTempPath()) ('oct-prompt-'+[guid]::NewGuid())
+    [void][IO.Directory]::CreateDirectory($probe)
+    $encoding=[Console]::OutputEncoding
+    Push-Location -LiteralPath $probe
+    try {
+        [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+        $raw=& $cli debug prompt-input 'Check instructions' 2>$null | Out-String
+        if ($LASTEXITCODE) { return $false }
+        $guide=[IO.File]::ReadAllText("$PSScriptRoot\..\Knowledge\AGENTS.md",$utf).Trim().Replace("`r`n","`n")
+        $block="<!-- OCT-CULTURE:BEGIN -->`n$guide`n<!-- OCT-CULTURE:END -->"
+        foreach ($message in ($raw | ConvertFrom-Json)) {
+            foreach ($part in $message.content) {
+                if ($part.type -eq 'input_text' -and $part.text.Replace("`r`n","`n").Contains($block)) { return $true }
+            }
+        }
+        return $false
+    } finally {
+        Pop-Location
+        [Console]::OutputEncoding=$encoding
+        if (![IO.Directory]::GetFileSystemEntries($probe).Length) { [IO.Directory]::Delete($probe) }
+    }
+}
 $request=[Console]::In.ReadToEnd() | ConvertFrom-Json
 $store=$request.store
 $appRoot=$request.root
@@ -145,8 +169,15 @@ if (Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object
     $_.Path -and $_.Path.StartsWith($appRoot+'\',[StringComparison]::OrdinalIgnoreCase) -and $_.Path -notlike '*\resources\*'
 }) { Fail-Launch '请先完全退出已运行的 Codex（含托盘），再点击启动。' }
 $cli="$appRoot\app\resources\codex.exe"
+if ($store) {
+    # WindowsApps can expose the bundled file while denying direct execution.
+    $userCli=Get-ChildItem -Path "$env:LOCALAPPDATA\OpenAI\Codex\bin\*\codex.exe" -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($userCli) { $cli=$userCli.FullName }
+}
 $desktop="$appRoot\app\ChatGPT.exe"
-if (!$store -and (![IO.File]::Exists($cli) -or ![IO.File]::Exists($desktop))) { Fail-Launch '安装程序不完整。' }
+if (![IO.File]::Exists($cli)) { Fail-Launch '未找到当前版本的 Codex 核心，无法验证全局规则。' }
+if (!$store -and ![IO.File]::Exists($desktop)) { Fail-Launch '安装程序不完整。' }
 $env:OCT_CODEX_API_KEY=$key
 $env:NO_PROXY=(@('192.168.16.66','127.0.0.1','localhost')+@($env:NO_PROXY -split ','| Where-Object {$_})|Select-Object -Unique) -join ','
 $env:OPENAI_API_KEY=$null
@@ -165,12 +196,14 @@ $check=Read-Snapshot $backup
 if ($check.config -cne $old.config -or $check.key -cne $old.key) { Fail-Launch '原配置备份校验失败。' }
 [IO.File]::WriteAllText($catalog,$json,$utf)
 if ((Get-GatewayState).config -cne $old.config) { Fail-Launch '配置已发生变化，请重新启动。' }
+$failure='配置验证或桌面启动失败，已回退配置。请检查 Codex 安装和配置目录。'
 try {
     Set-GatewayState $target
-    if ([IO.File]::Exists($cli)) {
-        & $cli features list 2>&1 | Out-Null
-        if ($LASTEXITCODE) {throw 'CLI validation failed'}
-    }
+    & $cli features list 2>&1 | Out-Null
+    if ($LASTEXITCODE) {throw 'CLI validation failed'}
+    $failure="未能确认 Codex 加载完整全局规则，已回退配置。请检查 $dir 下的 AGENTS.md、覆盖文件和指令长度限制。"
+    if (!(Test-GlobalInstructions)) { throw 'Global instructions missing' }
+    $failure='桌面启动失败，已回退配置。请检查 Codex 安装和配置目录。'
     if ($store) {
         Start-Process -FilePath 'explorer.exe' -ArgumentList ("shell:AppsFolder\"+$store)
     } else {
@@ -185,5 +218,5 @@ try {
 } catch {
     Set-GatewayState $old
     [IO.File]::Move($backup,$backup+'.failed')
-    Fail-Launch '配置验证或桌面启动失败，已回退配置。请检查 Codex 安装和配置目录。'
+    Fail-Launch $failure
 }
