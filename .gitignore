@@ -1,0 +1,29 @@
+# Rez and local builds
+/build/
+/dist/
+__pycache__/
+*.py[cod]
+*.zip
+*.building
+*.tmp
+*.bak
+*.log
+
+# Per-user settings, credentials and backups
+.env
+.env.*
+.codex/
+oct-gateway-history/
+oct-md-backups/
+*.key
+auth.json
+config.toml
+models_cache.json
+*.undo
+*.before-restore
+
+# Local tools
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini

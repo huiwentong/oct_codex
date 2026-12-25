@@ -1,0 +1,135 @@
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+from unittest.mock import patch
+import unittest
+
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import backend as api
+import launcher as ui
+
+KEY = "demo-key-test-only"
+
+
+class Tests(unittest.TestCase):
+    def test_api(self):
+        with patch.object(api.requests.Session, 'get') as get:
+            get.return_value.status_code = 200
+            get.return_value.json.return_value = {"data": [{"id":"a"}, {"id":"a"}, {"id":"x/y"}]}
+            self.assertEqual(api.models(KEY), ["a","x/y"])
+            get.assert_called_once_with("http://192.168.16.66/v1/models",
+                headers={"Authorization":"Bearer "+KEY},timeout=10,allow_redirects=False)
+            get.return_value.status_code = 403
+            with self.assertRaisesRegex(api.LaunchError, "403"):
+                api.models(KEY)
+
+    @patch("oct.data.shotgun.fast_sg.FastSg")
+    def test_shotgrid(self, fast):
+        find = fast.return_value.client.find_one
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {
+                "USERNAME":"artist", "OCT_CODEX_API_KEY":"stale"}):
+            home = Path(tmp)
+            config = home / "config.toml"
+            cache = home / "oct.key"
+            find.return_value = {"sg_api_key":" "+KEY+" "}
+            self.assertEqual(api.lookup_key(home), KEY)
+            find.assert_called_once_with("HumanUser", [["login","is","artist"]], ["sg_api_key"])
+            other = '[model_providers.other]\nenv_key="OTHER"\n'
+            for row in (None, {}, {"sg_api_key":None}, {"sg_api_key":"  "}):
+                cache.write_bytes(b"old")
+                config.write_text('model="demo"\n[model_providers.oct_tokenswitch]\n'
+                                  'env_key="OLD"\nexperimental_bearer_token="old"\n'
+                                  '[model_providers.oct_tokenswitch.auth]\nargs=["old"]\n'+other)
+                find.return_value = row
+                with self.assertRaisesRegex(api.LaunchError, api.MISSING):
+                    api.authorized_models({"home":tmp})
+                self.assertFalse(cache.exists())
+                self.assertEqual(config.read_text(),'model="demo"\n[model_providers.oct_tokenswitch]\n'+other)
+            find.side_effect = RuntimeError(KEY)
+            with self.assertRaisesRegex(api.LaunchError, "ShotGrid") as caught:
+                api.lookup_key(home)
+            self.assertNotIn(KEY,str(caught.exception))
+
+    def test_qt(self):
+        application = ui.QApplication.instance() or ui.QApplication([])
+        with patch.object(api, "prepare",return_value={"store":""}), \
+             patch.object(api,"authorized_models",return_value=[api.DEFAULT, "x/y"]) as fetch, \
+             patch.object(api,"launch") as launch:
+            window = ui.Window()
+            window.show()
+            def wait():
+                limit = time.monotonic() + 10
+                while window.busy and time.monotonic() < limit:
+                    application.processEvents()
+                    time.sleep(.01)
+                self.assertFalse(window.busy)
+            wait()
+            self.assertEqual(window.model.currentText(),api.DEFAULT)
+            if os.environ.get("OCT_QT_PREVIEW"):
+                application.processEvents()
+                window.grab().save(os.environ["OCT_QT_PREVIEW"])
+            self.assertFalse(hasattr(window,"key"))
+            with patch.object(ui.QMessageBox, "warning") as warning:
+                fetch.side_effect = api.LaunchError(api.MISSING)
+                window.reload.click()
+                wait()
+                warning.assert_called_once_with(window,"ShotGrid",api.MISSING)
+                fetch.side_effect = None
+            self.assertFalse(window.go.isEnabled())
+            window.reload.click()
+            wait()
+            window.model.setCurrentIndex(1)
+            window.levels.button(2).click()
+            window.go.click()
+            wait()
+            self.assertEqual(launch.call_args.args[1:3], ("x/y","high"))
+
+    @patch.object(api,"lookup_key",return_value=KEY)
+    @patch.object(api,"models",return_value=["Test/a","Test/b"])
+    def test_local(self, models, lookup):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            app_root = ROOT.parents[1] / "CodexOffline/verify"
+            if not (app_root / "app/resources/codex.exe").exists():
+                self.skipTest("local Codex test runtime not present")
+            with patch.dict(os.environ, {"OCT_CODEX_APP_ROOT":str(app_root),"LOCALAPPDATA":tmp}):
+                found = json.loads(api.ps(api.SCRIPTS / "Start-Codex.ps1"))
+                self.assertEqual(Path(found["root"]),app_root)
+            # Replace the final GUI handoff in a test-only script copy.
+            (d / "scripts").mkdir()
+            script=(api.SCRIPTS / "Gateway.ps1").read_text("utf-8-sig")
+            script=script.replace("Start-Process -FilePath", "Test-Handoff -FilePath")
+            self.assertNotIn("Start-Process",script)
+            script=script.replace("$ErrorActionPreference='Stop'",
+                "function Test-Handoff {param($FilePath,$ArgumentList,$WorkingDirectory);"
+                "if($env:OCT_CODEX_API_KEY -ne 'demo-key-test-only') {throw 'wrong key'};"
+                "if($env:OCT_FAIL){throw 'simulated failure'} }; $ErrorActionPreference='Stop'")
+            (d / "scripts/Gateway.ps1").write_text(script,"utf-8-sig")
+            home=d/"home"
+            home.mkdir()
+            config=home/"config.toml"
+            config.write_text('[projects."D:/demo"]\ntrust_level="trusted"\n',"utf8")
+            with patch.object(api,'SCRIPTS',d/'scripts'):
+                for store in ("","fake-app-id"):
+                    info={"root":str(app_root),"home":str(home),"store":store}
+                    api.launch(info,"Test/a","high",lambda *_:None)
+                    text=config.read_text("utf8")
+                    self.assertIn('model = "Test/a"',text)
+                    self.assertIn('model_reasoning_effort = "high"',text)
+                    self.assertNotIn(KEY,text)
+                    self.assertIn("D:/demo",text)
+                    self.assertIn("十月文化",(home/"AGENTS.md").read_text("utf8"))
+                    self.assertNotIn(KEY,(home/"oct.key").read_text())
+                with patch.dict(os.environ,{"OCT_FAIL":"1"}):
+                    with self.assertRaises(api.LaunchError):
+                        api.launch(info,"Test/b","low",lambda *_:None)
+                    self.assertEqual(text,config.read_text("utf8"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

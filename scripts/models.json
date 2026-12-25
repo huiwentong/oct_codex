@@ -1,0 +1,41 @@
+{
+  "models": [
+    {
+      "supported_reasoning_levels": [
+        {
+          "effort": "low",
+          "description": "Light"
+        },
+        {
+          "effort": "medium",
+          "description": "Medium"
+        },
+        {
+          "effort": "high",
+          "description": "High"
+        }
+      ],
+      "default_reasoning_level": "medium",
+      "shell_type": "unified_exec",
+      "priority": 1,
+      "support_verbosity": true,
+      "truncation_policy": {
+        "mode": "tokens",
+        "limit": 10000
+      },
+      "input_modalities": [
+        "text",
+        "image",
+        "audio"
+      ],
+      "context_window": 272000,
+      "apply_patch_tool_type": "freeform",
+      "slug": "TokenSwitch/gpt-6.3-astra",
+      "display_name": "TokenSwitch/gpt-6.3-astra",
+      "visibility": "list",
+      "supported_in_api": true,
+      "experimental_supported_tools": [],
+      "base_instructions": "Assist the user with software development. Inspect relevant files before editing. Preserve user changes and verify your work."
+    }
+  ]
+}
