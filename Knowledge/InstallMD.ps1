@@ -1,4 +1,4 @@
-﻿param([ValidateSet('All','Offline','Personal','Current','Build')][string]$Target='All',
+﻿param([ValidateSet('Offline','Current','Build')][string]$Target='Offline',
       [string]$PrimaryHome)
 $ErrorActionPreference='Stop'
 function Assert-LocalMDPath([string]$Path) {
@@ -33,32 +33,7 @@ if ($Target -eq 'Build') {
     return
 }
 $offline=Join-Path $env:LOCALAPPDATA 'OCT-Codex\home'
-$personal=Join-Path $HOME '.codex'
-if ($Target -eq 'All') {
-    $homes=@($PrimaryHome,$offline,$personal,$env:CODEX_HOME,
-        [Environment]::GetEnvironmentVariable('CODEX_HOME','User'),
-        [Environment]::GetEnvironmentVariable('CODEX_HOME','Machine'))
-    $paths=@($homes | Where-Object { $_ } | ForEach-Object {
-        Assert-LocalMDPath $_
-        [IO.Path]::GetFullPath($_).TrimEnd('\')
-    } | Sort-Object -Unique)
-    $items=@('AGENTS.md','AGENTS.override.md','knowledge\OCT','oct-md-backups')
-    $items+=@(Get-ChildItem -LiteralPath "$PSScriptRoot\knowledge\OCT" -File -Filter '*.md' |
-        ForEach-Object { "knowledge\OCT\$($_.Name)" })
-    foreach ($path in $paths) {
-        foreach ($item in $items) { Assert-LocalMDPath (Join-Path $path $item) }
-    }
-    foreach ($path in $paths) {
-        try { & $PSCommandPath -Target Current -PrimaryHome $path }
-        catch {
-            [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
-            [Console]::WriteLine("OCT_ERROR 知识库同步失败：$path")
-            throw
-        }
-    }
-    return
-}
-$dest=switch ($Target) { 'Offline' {$offline} 'Personal' {$personal} 'Current' {if ($PrimaryHome) {$PrimaryHome} else {$env:CODEX_HOME}} }
+$dest=if ($Target -eq 'Current') { $PrimaryHome } else { $offline }
 if (!$dest -or ![IO.Path]::IsPathRooted($dest)) { throw '无法确定 Codex 主目录。' }
 Assert-LocalMDPath $dest
 $dest=[IO.Path]::GetFullPath($dest)

@@ -10,7 +10,7 @@
 
 ## 安装和更新
 
-1. 解压全部文件，双击 InstallMD.cmd。默认同步到离线版 %LOCALAPPDATA%\OCT-Codex\home、个人版 %USERPROFILE%\.codex 和进程、用户、系统各级配置的本地 CODEX_HOME。重复路径只写一次，任一路径不符合本地写入要求则停止。
+1. 解压全部文件，双击 InstallMD.cmd。默认只同步到企业离线版 %LOCALAPPDATA%\OCT-Codex\home，不读取个人版主目录。
 2. 安装器把 AGENTS.md 合并到全局指令文件的 OCT-CULTURE 标记区。已有非空 AGENTS.override.md 时，两份文件都会合并。只在标记外编写个人指令。知识主题安装到 knowledge/OCT/。改动前已有的文件会备份到 oct-md-backups 下。无需导入 API Key，模型、配置文件、快捷方式和项目文件均不变。
 3. 重开 Codex 并新建会话。可提问“不要运行命令，请按公司规范列出 Houdini 20.5 制作 Arnold 材质的 Rez 启动命令，以及缺少 Python 依赖时的处理方式”。应看到 htoa 和缺包立即停止的规则。
 4. 回退文档时，从对应时间戳的备份目录按相对路径恢复原文件。首次安装前不存在的文件没有旧副本。移除公司规则时仅移除全局指令内 OCT-CULTURE 开始与结束标记及其间内容，保留个人内容。Gateway 的 Restore.cmd 只恢复网关配置和密钥。

@@ -3,7 +3,6 @@ setlocal
 set "PYTHONDONTWRITEBYTECODE=1"
 set "PSModulePath=%SystemRoot%\System32\WindowsPowerShell\v1.0\Modules"
 if /i "%~1"=="-Check" goto check
-if /i "%~1"=="-AppRoot" set "OCT_CODEX_APP_ROOT=%~2"
 if defined REZ_OCT_CODEX_VERSION goto ready
 where rez-env.exe >nul 2>nul
 if errorlevel 1 (

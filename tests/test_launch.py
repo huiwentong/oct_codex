@@ -26,18 +26,57 @@ class Tests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
         shutil.copytree(ROOT / "Knowledge", self.base / "Knowledge")
-        installer = self.base / "Knowledge/InstallMD.ps1"
-        script = installer.read_text("utf-8-sig")
-        start = script.index("$offline=Join-Path")
-        end = script.index("    $paths=@", start)
-        script = script[:start] + """if ($Target -eq 'All') {
-    $homes=@($PrimaryHome,"$PSScriptRoot/personal","$PSScriptRoot/offline",
-        "$PSScriptRoot/custom","$PSScriptRoot/CUSTOM/")
-""" + script[end:]
-        installer.write_text(script, "utf-8-sig")
-        root = patch.object(api, "ROOT", self.base)
-        root.start()
-        self.addCleanup(root.stop)
+        archive = self.base / "installer/Codex-Win64.zip"
+        archive.parent.mkdir()
+        for item in (patch.object(api, "ROOT", self.base), patch.object(api, "ARCHIVE", archive),
+                     patch.object(api, "SHARED_ARCHIVE", self.base / "shared.zip"),
+                     patch.dict(os.environ, {"LOCALAPPDATA": str(self.base),
+                                             "CODEX_HOME": str(self.base / "personal")})):
+            item.start()
+            self.addCleanup(item.stop)
+        self.package(b"first")
+
+    def package(self, data):
+        digest = hashlib.sha256(data).hexdigest()
+        with zipfile.ZipFile(api.ARCHIVE, "w") as package:
+            for name in api.REQUIRED:
+                package.writestr(name, data)
+            package.writestr("payload.sha256", "".join(
+                f"{digest}  {name}\n" for name in api.REQUIRED))
+        api.ARCHIVE.with_suffix(".zip.sha256").write_text(
+            hashlib.sha256(api.ARCHIVE.read_bytes()).hexdigest(), "ascii")
+
+    def test_update_and_repair(self):
+        def prepare():
+            return api.prepare(lambda *_: None)
+        with patch.object(api, "sync_knowledge"):
+            app = prepare()
+            root = Path(app["root"])
+            exe = root / api.REQUIRED[0]
+            api.ARCHIVE.rename(api.SHARED_ARCHIVE)
+            with patch.object(api, "install") as install:
+                prepare()
+                install.assert_not_called()
+            exe.write_bytes(b"bad")
+            prepare()
+            self.assertEqual(exe.read_bytes(), b"first")
+            self.package(b"second")
+            with patch.object(api, "lookup_key") as lookup, self.assertRaises(api.LaunchError):
+                api.launch(app, "test", "low", lambda *_: None)
+            lookup.assert_not_called()
+            prepare()
+            self.assertEqual(exe.read_bytes(), b"second")
+            self.package(b"third")
+            with patch.object(api, "current", return_value=False), self.assertRaises(api.LaunchError):
+                prepare()
+            self.assertEqual(exe.read_bytes(), b"second")
+            api.ARCHIVE.write_bytes(b"broken")
+            with self.assertRaisesRegex(api.LaunchError, "SHA-256"):
+                prepare()
+            self.assertEqual(exe.read_bytes(), b"second")
+            api.ARCHIVE.with_suffix(".zip.sha256").unlink()
+            with self.assertRaisesRegex(api.LaunchError, "校验文件"):
+                prepare()
 
     def test_installer_search_order(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -50,6 +89,7 @@ class Tests(unittest.TestCase):
                 def install_to(name):
                     return api.install(root / name, lambda *_: None)
 
+                checksum.write_text("0" * 64, "ascii")
                 with self.assertRaisesRegex(api.LaunchError, "installer/Codex-Win64.zip.*shared.zip"):
                     install_to("missing")
                 data = b"test runtime"
@@ -70,19 +110,13 @@ class Tests(unittest.TestCase):
 
     def test_prepare_syncs_before_model_lookup(self):
         with tempfile.TemporaryDirectory() as tmp:
-            home = Path(tmp) / "主目录"
-            home.mkdir()
+            home = self.base / "OCT-Codex/home"
+            home.mkdir(parents=True)
             guide = home / "AGENTS.md"
             guide.touch()
             override = home / "AGENTS.override.md"
             override.write_text("个人规则", "utf8")
-            app = {"root": tmp, "store": "store-app", "home": str(home)}
-            run_ps = api.ps
-            def dispatch(script, *args, **kwargs):
-                if script.name == "Start-Codex.ps1":
-                    return json.dumps(app)
-                return run_ps(script, *args, **kwargs)
-            with patch.object(api, "ps", side_effect=dispatch), patch.object(api, "lookup_key") as lookup:
+            with patch.object(api, "lookup_key") as lookup:
                 for _ in range(2):
                     api.prepare(lambda *_: None)
                 lookup.assert_not_called()
@@ -90,12 +124,7 @@ class Tests(unittest.TestCase):
                 self.assertEqual(path.read_text("utf8").count("<!-- OCT-CULTURE:BEGIN -->"), 1)
             self.assertTrue(override.read_text("utf8").startswith("个人规则"))
             self.assertTrue((home / "knowledge/OCT/Houdini.md").is_file())
-            for folder in ("personal", "offline", "custom"):
-                other = self.base / "Knowledge" / folder
-                self.assertEqual((other / "AGENTS.md").read_bytes(), guide.read_bytes())
-                for doc in (ROOT / "Knowledge/knowledge/OCT").glob("*.md"):
-                    self.assertEqual((other / "knowledge/OCT" / doc.name).read_bytes(), doc.read_bytes())
-                self.assertFalse((other / "oct.key").exists())
+            self.assertFalse((self.base / "personal").exists())
 
     def test_sync_rejects_missing_output(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(api, "ps"):
@@ -142,7 +171,7 @@ class Tests(unittest.TestCase):
 
     def test_qt(self):
         application = ui.QApplication.instance() or ui.QApplication([])
-        with patch.object(api, "prepare",return_value={"store":""}), \
+        with patch.object(api, "prepare",return_value={"installed":True}), \
              patch.object(api,"authorized_models",return_value=[api.DEFAULT, "x/y"]) as fetch, \
              patch.object(api,"launch") as launch:
             window = ui.Window()
@@ -179,36 +208,39 @@ class Tests(unittest.TestCase):
     def test_local(self, models, lookup):
         with tempfile.TemporaryDirectory() as tmp:
             d = Path(tmp)
-            app_root = ROOT.parents[1] / "CodexOffline/verify"
-            if not (app_root / "app/resources/codex.exe").exists():
-                self.skipTest("local Codex test runtime not present")
-            with patch.dict(os.environ, {"OCT_CODEX_APP_ROOT":str(app_root),"LOCALAPPDATA":tmp}):
-                found = json.loads(api.ps(api.SCRIPTS / "Start-Codex.ps1"))
-                self.assertEqual(Path(found["root"]),app_root)
+            app_root = api.install(d / "Program", lambda *_: None)
             # Replace the final GUI handoff in a test-only script copy.
             (d / "scripts").mkdir()
             shutil.copytree(ROOT / "Knowledge", d / "Knowledge")
             script=(api.SCRIPTS / "Gateway.ps1").read_text("utf-8-sig")
             script=script.replace("Start-Process -FilePath", "Test-Handoff -FilePath")
             self.assertNotIn("Start-Process",script)
+            script=script.replace("Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue", "@()")
+            script=script.replace("& $cli features list 2>&1 | Out-Null", "$LASTEXITCODE=0")
+            script=script.replace("& $cli debug prompt-input 'Check instructions' 2>$null | Out-String",
+                "[pscustomobject]@{content=@(@{type='input_text';text=[IO.File]::ReadAllText("
+                "(Join-Path $dir 'AGENTS.md'))})} | ConvertTo-Json -Depth 5")
+            self.assertNotIn("& $cli", script)
             script=script.replace("$ErrorActionPreference='Stop'",
                 "function Test-Handoff {param($FilePath,$ArgumentList,$WorkingDirectory);"
                 "if($env:OCT_CODEX_API_KEY -ne 'demo-key-test-only') {throw 'wrong key'};"
                 "if($env:OCT_FAIL){throw 'simulated failure'} }; $ErrorActionPreference='Stop'")
             (d / "scripts/Gateway.ps1").write_text(script,"utf-8-sig")
             home=d/"home"
-            home.mkdir()
+            home.mkdir(parents=True)
             config=home/"config.toml"
-            config.write_text('[projects."D:/demo"]\ntrust_level="trusted"\n',"utf8")
+            config.write_text('check_for_update_on_startup = true\n[projects."D:/demo"]\ntrust_level="trusted"\n',"utf8")
             with patch.object(api,'SCRIPTS',d/'scripts'):
-                for store in ("","fake-app-id"):
-                    info={"root":str(app_root),"home":str(home),"store":store}
+                for _ in range(2):
+                    info={"root":str(app_root),"home":str(home)}
                     api.launch(info,"Test/a","high",lambda *_:None)
                     text=config.read_text("utf8")
                     self.assertIn('model = "Test/a"',text)
                     self.assertIn('model_reasoning_effort = "high"',text)
                     self.assertNotIn(KEY,text)
                     self.assertIn("D:/demo",text)
+                    self.assertEqual(text.count("check_for_update_on_startup"), 1)
+                    self.assertIn("check_for_update_on_startup = false", text)
                     self.assertIn("十月文化",(home/"AGENTS.md").read_text("utf8"))
                     self.assertNotIn(KEY,(home/"oct.key").read_text())
                 with patch.dict(os.environ,{"OCT_FAIL":"1"}):

@@ -87,10 +87,8 @@ function New-GatewayCatalog($id,$effort) {
 }
 function New-GatewayConfig($old,$id,$effort,$catalog) {
     $text = if ($old.config) { $utf.GetString([Convert]::FromBase64String($old.config)).TrimStart([char]0xfeff) } else { '' }
-    if (!$store -and !$text) {
+    if (!$text) {
         $text=@"
-check_for_update_on_startup = false
-web_search = "disabled"
 approval_policy = "on-request"
 sandbox_mode = "workspace-write"
 [analytics]
@@ -101,6 +99,8 @@ sandbox = "unelevated"
     }
     $parts = [regex]::new('(?m)^(?=[ \t]*\[)').Split($text,2)
     $root=$parts[0]
+    $root=$root -creplace '(?m)^[ \t]*(["'']?)(check_for_update_on_startup|web_search)\1[ \t]*=[ \t]*(?:true|false|"[^"\r\n]*"|''[^''\r\n]*'')[ \t]*(?:#[^\r\n]*)?(?:\r?\n|\z)',''
+    $root='check_for_update_on_startup = false'+[Environment]::NewLine+'web_search = "disabled"'+[Environment]::NewLine+$root
     $tables=if ($parts.Length -gt 1) { $parts[1] } else { '' }
     $keys='model|model_provider|model_catalog_json|model_reasoning_effort'
     $pattern='(?m)^[ \t]*(["'']?)('+$keys+')\1[ \t]*=[ \t]*(?:"[^"\r\n]*"|''[^''\r\n]*'')[ \t]*(?:#[^\r\n]*)?(?:\r?\n|\z)'
@@ -114,13 +114,6 @@ wire_api = "responses"
 requires_openai_auth = false
 env_key = "OCT_CODEX_API_KEY"
 "@
-    if ($store) {
-        # Shell activation does not inherit process-only environment variables.
-        $quoted=$keyPath.Replace("'","''")
-        $command='$s=ConvertTo-SecureString ([IO.File]::ReadAllText('''+$quoted+''')); [Console]::Write([Net.NetworkCredential]::new('''',$s).Password)'
-        $argsJson=ConvertTo-Json -InputObject @('-NoProfile','-NonInteractive','-Command',$command) -Compress
-        $provider=$provider.Replace('env_key = "OCT_CODEX_API_KEY"',"[model_providers.oct_tokenswitch.auth]"+[Environment]::NewLine+'command = "powershell.exe"'+[Environment]::NewLine+'args = '+$argsJson)
-    }
     $reserved='(?ms)^[ \t]*\[[ \t]*model_providers[ \t]*\.[ \t]*["'']?oct_tokenswitch["'']?[ \t]*(?:\.[ \t]*["'']?auth["'']?)?[ \t]*\][^\n]*(?:\n|\z).*?(?=^[ \t]*\[|\z)'
     $tables=$tables -creplace $reserved,''
     if ($tables -cmatch '(?m)^[ \t]*\[[ \t]*model_providers\s*\.\s*["'']?oct_tokenswitch["'']?\s*\.') { throw '检测到额外的 OCT 网关子表，已停止以保护原设置。' }
@@ -157,7 +150,6 @@ function Test-GlobalInstructions {
     }
 }
 $request=[Console]::In.ReadToEnd() | ConvertFrom-Json
-$store=$request.store
 $appRoot=$request.root
 $key=$request.key
 $id=$request.id
@@ -169,15 +161,9 @@ if (Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object
     $_.Path -and $_.Path.StartsWith($appRoot+'\',[StringComparison]::OrdinalIgnoreCase) -and $_.Path -notlike '*\resources\*'
 }) { Fail-Launch '请先完全退出已运行的 Codex（含托盘），再点击启动。' }
 $cli="$appRoot\app\resources\codex.exe"
-if ($store) {
-    # WindowsApps can expose the bundled file while denying direct execution.
-    $userCli=Get-ChildItem -Path "$env:LOCALAPPDATA\OpenAI\Codex\bin\*\codex.exe" -File -ErrorAction SilentlyContinue |
-        Sort-Object LastWriteTime -Descending | Select-Object -First 1
-    if ($userCli) { $cli=$userCli.FullName }
-}
 $desktop="$appRoot\app\ChatGPT.exe"
 if (![IO.File]::Exists($cli)) { Fail-Launch '未找到当前版本的 Codex 核心，无法验证全局规则。' }
-if (!$store -and ![IO.File]::Exists($desktop)) { Fail-Launch '安装程序不完整。' }
+if (![IO.File]::Exists($desktop)) { Fail-Launch '安装程序不完整。' }
 $env:OCT_CODEX_API_KEY=$key
 $env:NO_PROXY=(@('192.168.16.66','127.0.0.1','localhost')+@($env:NO_PROXY -split ','| Where-Object {$_})|Select-Object -Unique) -join ','
 $env:OPENAI_API_KEY=$null
@@ -204,17 +190,13 @@ try {
     $failure="未能确认 Codex 加载完整全局规则，已回退配置。请检查 $dir 下的 AGENTS.md、覆盖文件和指令长度限制。"
     if (!(Test-GlobalInstructions)) { throw 'Global instructions missing' }
     $failure='桌面启动失败，已回退配置。请检查 Codex 安装和配置目录。'
-    if ($store) {
-        Start-Process -FilePath 'explorer.exe' -ArgumentList ("shell:AppsFolder\"+$store)
-    } else {
-        $data=Split-Path $dir
-        $dep="$appRoot\runtime\dependencies"
-        $env:CODEX_CLI_PATH=$cli
-        $env:PATH="$appRoot\app\resources;$dep\native\git\cmd;$dep\native\powershell;$dep\node\bin;$dep\python;$dep\python\Scripts;$env:PATH"
-        $env:NODE_PATH="$dep\node\node_modules"
-        [void][IO.Directory]::CreateDirectory("$data\Work")
-        Start-Process -FilePath $desktop -ArgumentList ('--user-data-dir="'+$data+'\Profile"') -WorkingDirectory "$data\Work"
-    }
+    $data=Split-Path $dir
+    $dep="$appRoot\runtime\dependencies"
+    $env:CODEX_CLI_PATH=$cli
+    $env:PATH="$appRoot\app\resources;$dep\native\git\cmd;$dep\native\powershell;$dep\node\bin;$dep\python;$dep\python\Scripts;$env:PATH"
+    $env:NODE_PATH="$dep\node\node_modules"
+    [void][IO.Directory]::CreateDirectory("$data\Work")
+    Start-Process -FilePath $desktop -ArgumentList ('--user-data-dir="'+$data+'\Profile"') -WorkingDirectory "$data\Work"
 } catch {
     Set-GatewayState $old
     [IO.File]::Move($backup,$backup+'.failed')

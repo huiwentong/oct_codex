@@ -21,7 +21,7 @@ DEFAULT = "TokenSwitch/gpt-6.3-astra"
 ENDPOINT = "http://192.168.16.66/v1/models"
 EFFORTS = ("low", "medium", "high")
 MODEL = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./:+@-]*")
-REQUIRED = ("app/ChatGPT.exe", "app/resources/codex.exe", "app/resources/rg.exe",
+REQUIRED = ("app/ChatGPT.exe", "app/resources/codex.exe", "app/resources/app.asar", "app/resources/rg.exe",
             "runtime/dependencies/native/git/cmd/git.exe", "runtime/dependencies/python/python.exe",
             "runtime/dependencies/node/bin/node.exe", "runtime/dependencies/native/powershell/pwsh.exe")
 
@@ -32,7 +32,7 @@ class LaunchError(Exception):
 
 def local_path(path):
     p = Path(path)
-    if not p.is_absolute() or p.drive.upper() in ("I:", "W:") or len(p.drive) != 2:
+    if not p.is_absolute() or ".." in p.parts or p.drive.upper() in ("I:", "W:") or len(p.drive) != 2:
         raise LaunchError("目标必须是本地固定盘，禁止写入网络路径、I 盘和 W 盘。")
     if ctypes.windll.kernel32.GetDriveTypeW(str(p.anchor)) != 3:
         raise LaunchError("无法确认目标为本地固定盘。")
@@ -69,14 +69,65 @@ def ps(script, args=(), payload=None, timeout=60, home=None):
     return proc.stdout.decode("utf-8-sig").strip()
 
 
-def install(dest, progress, archive=None):
+def release_id():
+    checksum = ARCHIVE.with_suffix(".zip.sha256")
+    try:
+        value = checksum.read_text("ascii").strip().lower()
+    except (OSError, UnicodeError) as exc:
+        raise LaunchError(f"无法读取离线版本校验文件：{checksum}") from exc
+    if not re.fullmatch("[0-9a-f]{64}", value):
+        raise LaunchError("离线版本 SHA-256 格式无效。")
+    return value
+
+
+def current(dest, expected):
+    try:
+        stamp = json.loads(local_path(dest / "version.json").read_text("utf8"))
+        if stamp["archive"] != expected:
+            return False
+        for name in REQUIRED:
+            digest = hashlib.sha256()
+            with local_path(dest / name).open("rb") as handle:
+                while chunk := handle.read(4 << 20):
+                    digest.update(chunk)
+            if digest.hexdigest() != stamp["files"][name]:
+                return False
+        return True
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
+def activate(stage, dest, expected):
+    if release_id() != expected:
+        raise LaunchError("安装期间发行版本已变化，请重试。")
+    previous = local_path(dest.with_name(dest.name + ".previous"))
+    had_old = dest.exists()
+    if had_old:
+        if previous.exists():
+            # Keep older backups outside the active program and never delete user files.
+            folder = Path(tempfile.mkdtemp(prefix="oct-backup-", dir=dest.parent))
+            previous.rename(folder / "Program")
+        try:
+            dest.rename(previous)
+        except OSError as exc:
+            raise LaunchError("无法切换程序目录，请完全退出 OCT Codex 后重试。") from exc
+    try:
+        stage.rename(dest)
+        if not current(dest, expected):
+            raise LaunchError("安装后版本校验失败。")
+    except Exception:
+        if dest.exists() and not stage.exists():
+            dest.rename(stage)
+        if had_old:
+            previous.rename(dest)
+        raise
+
+
+def install(dest, progress):
     """Only materialize the runtime. Never write configuration or launch the desktop."""
     dest = local_path(dest)
-    if dest.exists():
-        if all((dest / name).is_file() for name in REQUIRED):
-            return dest
-        raise LaunchError(f"安装目录不完整，已保留原文件。请先移走旧目录再试：{dest}")
-    local = ARCHIVE if archive is None else archive
+    expected = release_id()
+    local = ARCHIVE
     archive = local
     if not local.is_file():
         progress(3, "本地未找到安装包，正在检查 Z 盘")
@@ -86,11 +137,6 @@ def install(dest, progress, archive=None):
                 raise LaunchError(f"未找到安装包：installer/{local.name} 或 {archive.as_posix()}")
         except OSError as exc:
             raise LaunchError(f"本地未找到安装包，无法访问 {archive.as_posix()}") from exc
-    # Pin both sources to the checksum distributed with the launcher.
-    checksum = local.with_suffix(".zip.sha256")
-    if not checksum.is_file():
-        raise LaunchError(f"缺少安装包校验文件：{checksum}")
-    expected = checksum.read_text("ascii").strip().lower()
     dest.parent.mkdir(parents=True, exist_ok=True)
     with archive.open("rb") as stream:
         digest = hashlib.sha256()
@@ -107,6 +153,9 @@ def install(dest, progress, archive=None):
                 raise LaunchError(f"磁盘空间不足，请预留至少 {total / 2**30 + .25:.1f} GB。")
             manifest = dict(reversed(line.split("  ", 1)) for line in
                             z.read("payload.sha256").decode("utf-8").splitlines())
+            if not all(name in manifest for name in REQUIRED):
+                raise LaunchError("离线包缺少必需程序。")
+            stamp = {"archive": expected, "files": {name: manifest[name] for name in REQUIRED}}
             with tempfile.TemporaryDirectory(prefix=".oct-install-", dir=dest.parent) as tmp:
                 stage = Path(tmp) / "program"
                 done = 0
@@ -134,7 +183,8 @@ def install(dest, progress, archive=None):
                         raise LaunchError("安装文件校验失败。")
                 if manifest or not all((stage / f).is_file() for f in REQUIRED):
                     raise LaunchError("安装文件缺失，已取消安装。")
-                stage.rename(dest)
+                (stage / "version.json").write_text(json.dumps(stamp), "utf8")
+                activate(stage, dest, expected)
     return dest
 
 
@@ -142,7 +192,7 @@ def sync_knowledge(home):
     guide = Path(home) / "AGENTS.md"
     try:
         ps(ROOT / "Knowledge" / "InstallMD.ps1",
-           ["-Target", "All", "-PrimaryHome", str(home)], timeout=60)
+           ["-Target", "Current", "-PrimaryHome", str(home)], timeout=60)
         expected = (ROOT / "Knowledge/AGENTS.md").read_text("utf-8-sig").strip()
         if not expected or expected not in guide.read_text("utf-8-sig"):
             raise LaunchError(f"全局规则校验失败：{guide}")
@@ -151,14 +201,17 @@ def sync_knowledge(home):
 
 
 def prepare(progress):
-    progress(2, "检测本机 Codex")
-    app = json.loads(ps(SCRIPTS / "Start-Codex.ps1"))
-    home = local_path(app["home"])
-    for name in ("config.toml", "oct.key", "oct-gateway-history"):
-        local_path(home / name)
-    if not app["root"]:
-        dest = Path(os.environ["LOCALAPPDATA"]) / "OCT-Codex" / "Program"
-        app["root"] = str(install(dest, progress))
+    progress(2, "校验 OCT 离线发行版本和程序文件")
+    data = local_path(Path(os.environ["LOCALAPPDATA"]) / "OCT-Codex")
+    home = local_path(data / "home")
+    dest = local_path(data / "Program")
+    app = {"home": str(home), "root": str(dest)}
+    for path in (home / "config.toml", home / "oct.key", home / "oct-gateway-history",
+                 data / "Work", data / "Profile"):
+        local_path(path)
+    if not current(dest, release_id()):
+        progress(3, "正在安装或更新 OCT 离线版")
+        install(dest, progress)
         app["installed"] = True
     progress(96, "同步十月文化全局规则和知识库")
     sync_knowledge(home)
@@ -266,6 +319,9 @@ def launch(app, model, effort, progress):
     home = str(local_path(app["home"]))
     for name in ("config.toml", "oct.key", "oct-gateway-history"):
         local_path(Path(home) / name)
+    progress(3, "复核离线发行版本")
+    if not current(local_path(app["root"]), release_id()):
+        raise LaunchError("发行版本或程序文件已变化，请重开启动器完成更新。")
     progress(5, "正在复核 ShotGrid 账户和模型权限")
     key = lookup_key(home)
     if model not in models(key):
@@ -274,6 +330,6 @@ def launch(app, model, effort, progress):
     sync_knowledge(home)
     progress(42, "备份配置并验证 Codex 已加载全局规则")
     ps(SCRIPTS / "Gateway.ps1", ["-Action", "Launch", "-HomeDir", home],
-       {"key":key, "id":model, "effort":effort, "root":app["root"], "store":app["store"]},
+       {"key":key, "id":model, "effort":effort, "root":app["root"]},
        timeout=90)
     progress(100, "已启动 Codex")

@@ -175,9 +175,8 @@ class Window(QWidget):
         self.busy = False
         if kind == "prepare":
             self.info = result
-            state = "安装完成" if self.info.get("installed") else "复用已安装的 Codex"
-            edition = "商店版" if self.info["store"] else "OCT 离线版"
-            self.install_status.setText(f"{state}    ·    {edition}")
+            state = "安装或更新完成" if self.info.get("installed") else "版本校验通过"
+            self.install_status.setText(f"{state}    ·    OCT 离线版")
             level = self.info.get("model_reasoning_effort")
             if level in api.EFFORTS:
                 self.levels.button(api.EFFORTS.index(level)).setChecked(True)
