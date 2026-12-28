@@ -29,7 +29,8 @@
 
 - 通用 Python 默认使用 3.10。运行 Python 脚本前，先读取下方的 Python 与 Rez 指南，在目标 Rez 环境内校验解释器、所需包和模块导入。不要以当前 PATH 上的 Python 或 Codex 自带运行时作为依赖已满足的依据。
 - 一旦确认依赖缺失，立即停止当前任务并告知用户需要的 Python Rez 包、版本要求、缺失的模块和目标环境。不能确定包名时说明需要确认的映射。不要联网下载、自动安装、改用其他解释器或绕过依赖继续执行。
-- Rez 不可用、仓库不可访问或环境解析失败时，报告实际原因并停止。不要把权限或网络问题误报成缺包。
+- 保留用户、项目和知识库明确指定的版本约束。未指定版本时直接用包名运行 `rez-env`（如 `rez-env ffmpeg`），让 Rez 根据当前平台和依赖解析。不要从 `rez-search` 结果中自行挑选最高版本。
+- 若因自行添加的版本号导致平台冲突，先去掉该版本号，保留原有约束重新解析。Rez 不可用、仓库不可访问或按原始要求仍无法解析时，报告实际原因并停止。不要把平台冲突、权限或网络问题误报成缺包。
 - 处理 DCC 任务时，先读取对应软件指南，根据项目要求选择版本。需要时可通过 Rez 后台启动 DCC 执行操作。DCC 内嵌 Python 以该版本实际环境为准。Houdini 制作 Arnold 材质时必须在 Rez 包列表中额外加入 htoa。
 - 不重复执行没有变化的失败命令。说明已验证的步骤、结果和未完成项。
 
@@ -46,7 +47,7 @@
 
 | 任务 | 文件 |
 |---|---|
-| Python 脚本、Rez 依赖校验、DCC 后台运行 | knowledge/OCT/Python-Rez.md |
+| Python 脚本、Rez 依赖校验、FFmpeg、FFprobe、DCC 后台运行 | knowledge/OCT/Python-Rez.md |
 | Maya | knowledge/OCT/Maya.md |
 | Houdini、Arnold、HtoA | knowledge/OCT/Houdini.md |
 | Katana、Nuke | knowledge/OCT/Katana-Nuke.md |
