@@ -33,9 +33,11 @@
 - 处理 DCC 任务时，先读取对应软件指南，根据项目要求选择版本。需要时可通过 Rez 后台启动 DCC 执行操作。DCC 内嵌 Python 以该版本实际环境为准。Houdini 制作 Arnold 材质时必须在 Rez 包列表中额外加入 htoa。
 - 不重复执行没有变化的失败命令。说明已验证的步骤、结果和未完成项。
 
-## 基础验证与资产生成
+## Blender 脚本、基础验证与资产生成
 
-- 对于简单几何测试、模型检查、原型验证和基础资产生成，在任务不依赖特定 DCC 的情况下，可优先使用公司现有 Blender 环境中的 `bpy` 快速完成。执行前先读取 Blender 指南并确认目标环境可用，不得自行安装 Blender 或 `bpy`。
+- **Blender 脚本和后台任务直接使用 `rez-env bpy`。** 先用 `rez-env bpy -- python -c "import bpy; print(bpy.app.version_string)"` 验证环境，再用 `rez-env bpy -- python script.py` 执行实际脚本。建模、资产生成、导入导出和几何检查均适用。
+- 仅在需要打开 Blender 图形界面时，才使用 `Other-DCC.md` 中的 `blender-launcher` 命令。脚本任务无需先解析 `blender` 或 `oct_blender_plugins` 包，不得因缺少这些包而停止可由 `bpy` 完成的任务。
+- 未指定 DCC 时，简单几何测试、模型检查、原型验证和基础资产生成可优先使用上述 `bpy` 环境。不得自行安装 Blender 或 `bpy`。
 - 涉及指定 DCC、渲染器或项目管线的兼容性时，应在对应的授权环境中完成最终验证。若只完成了 `bpy` 验证，明确说明已验证的范围和仍需确认的事项。
 
 ## 按任务读取知识库
