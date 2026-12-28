@@ -7,7 +7,7 @@
 rez-env python-3.10 -- python -c "import sys, pathlib; print(sys.version); print(sys.executable)"
 ```
 
-3. 模块名和 Rez 包名可能不同。可用 `rez-search` 查询公司仓库，结合项目已有命令核对包名与版本。校验通过后，用完全相同的 Rez 包组合运行脚本。
+3. 模块名和 Rez 包名可能不同。可用 `rez-search` 定向查询非 `oct*` 依赖。知识库启动命令中的 `oct*` 包按原样交由 Rez 解析，无需 MCP，不要单独搜索、检查或导入这些包。校验通过后，用完全相同的 Rez 包组合运行脚本。
 4. 发现缺少依赖时立即停止，按下面的格式报告。不要执行依赖该环境的脚本，不要自行用 pip、conda、外部下载或其他 Python 代替。
 
 > 已停止，未运行目标脚本。目标环境为 Python 3.10 或指定 DCC 版本。缺少的导入模块为 …，所需 Python Rez 包及版本为 …，依据为 …。请补齐后再运行。
