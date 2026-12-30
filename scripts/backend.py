@@ -64,7 +64,7 @@ def ps(script, args=(), payload=None, timeout=60, home=None):
                 raise LaunchError(line[10:])
         raise LaunchError(f"{Path(script).stem} 执行失败，请检查本机目录、权限及配置。")
     # InstallMD uses the Windows console code page. Only the two query scripts return UTF-8 data.
-    if script.name == "InstallMD.ps1" or "Launch" in args:
+    if script.name == "InstallMD.ps1" or script.name == "Gateway.ps1":
         return ""
     return proc.stdout.decode("utf-8-sig").strip()
 
@@ -206,6 +206,7 @@ def prepare(progress):
     home = local_path(data / "home")
     dest = local_path(data / "Program")
     app = {"home": str(home), "root": str(dest)}
+    app["personal"] = local_path(home / "oct-personal.mode").is_file()
     for path in (home / "config.toml", home / "oct.key", home / "oct-gateway-history",
                  data / "Work", data / "Profile"):
         local_path(path)
@@ -313,15 +314,28 @@ def models(key):
     return ids
 
 
-def launch(app, model, effort, progress):
-    if not MODEL.fullmatch(model) or effort not in EFFORTS:
-        raise LaunchError("请选择有效模型和思考等级。")
+def checked_home(app, progress):
     home = str(local_path(app["home"]))
-    for name in ("config.toml", "oct.key", "oct-gateway-history"):
+    for name in ("config.toml", "oct.key", "oct-gateway-history", "oct-personal.mode"):
         local_path(Path(home) / name)
     progress(3, "复核离线发行版本")
     if not current(local_path(app["root"]), release_id()):
         raise LaunchError("发行版本或程序文件已变化，请重开启动器完成更新。")
+    return home
+
+
+def launch_personal(app, progress):
+    home = checked_home(app, progress)
+    progress(35, "清理公司网关配置并校验全局规则")
+    ps(SCRIPTS / "Gateway.ps1", ["-Action", "Personal", "-HomeDir", home],
+       {"root": app["root"]}, timeout=90)
+    progress(100, "已启动 Codex，请使用个人订阅登录")
+
+
+def launch(app, model, effort, progress):
+    if not MODEL.fullmatch(model) or effort not in EFFORTS:
+        raise LaunchError("请选择有效模型和思考等级。")
+    home = checked_home(app, progress)
     progress(5, "正在复核 ShotGrid 账户和模型权限")
     key = lookup_key(home)
     if model not in models(key):

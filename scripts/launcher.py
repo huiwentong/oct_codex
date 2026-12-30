@@ -65,7 +65,7 @@ class Window(QWidget):
                 QFontDatabase.addApplicationFont(os.path.join(os.environ["SystemRoot"], "Fonts", name))
         self.setWindowTitle("OCT Codex  |  十月文化")
         self.setMinimumWidth(530)
-        self.resize(550, 548)
+        self.resize(550, 600)
         self.setStyleSheet(STYLE)
         self.info = None
         self.busy = False
@@ -124,6 +124,9 @@ class Window(QWidget):
         self.go.setObjectName("primary")
         self.go.clicked.connect(self.start)
         layout.addWidget(self.go)
+        self.personal = QPushButton("清理公司网关配置")
+        self.personal.clicked.connect(self.start_personal)
+        layout.addWidget(self.personal)
         self.job = None
         self.run_job("prepare", api.prepare)
 
@@ -134,6 +137,7 @@ class Window(QWidget):
     def controls(self):
         ready = bool(self.info) and not self.busy
         self.reload.setEnabled(ready)
+        self.personal.setEnabled(ready)
         listed = ready and self.model.currentIndex() >= 0
         self.model.setEnabled(ready and self.model.count() > 0)
         for button in self.levels.buttons():
@@ -177,6 +181,12 @@ class Window(QWidget):
             self.info = result
             state = "安装或更新完成" if self.info.get("installed") else "版本校验通过"
             self.install_status.setText(f"{state}    ·    OCT 离线版")
+            if self.info.get("personal"):
+                self.personal.setText("使用个人订阅启动")
+                self.reload.setText("获取公司模型")
+                self.status(100, "个人订阅模式。要恢复公司网关，请获取公司模型并应用配置。")
+                self.controls()
+                return
             level = self.info.get("model_reasoning_effort")
             if level in api.EFFORTS:
                 self.levels.button(api.EFFORTS.index(level)).setChecked(True)
@@ -202,6 +212,20 @@ class Window(QWidget):
         self.model.clear()
         self.status(-1, "正在查询 ShotGrid 账户和可用模型…")
         self.run_job("models", lambda emit: api.authorized_models(self.info))
+
+    def start_personal(self):
+        if self.busy or not self.info:
+            return
+        if not self.info.get("personal"):
+            answer = QMessageBox.question(
+                self, "清理公司网关配置",
+                "将移除本机 OCT 网关地址、活动密钥和公司模型设置，保留 AGENTS.md、会话和加密历史备份。\n\n"
+                "随后启动 Codex，可使用个人 ChatGPT 订阅登录。需要能访问官方服务，"
+                "请确认公司允许使用个人账户处理相关数据。继续吗？",
+                QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+            if answer != QMessageBox.Yes:
+                return
+        self.run_job("personal", lambda emit: api.launch_personal(self.info, emit))
 
     def start(self):
         if self.busy:

@@ -169,6 +169,25 @@ class Tests(unittest.TestCase):
                 api.lookup_key(home)
             self.assertNotIn(KEY,str(caught.exception))
 
+    def test_personal_button(self):
+        application = ui.QApplication.instance() or ui.QApplication([])
+        with patch.object(api, "prepare", return_value={"personal": True}), \
+             patch.object(api, "authorized_models") as fetch, \
+             patch.object(api, "launch_personal") as personal:
+            window = ui.Window()
+            def wait():
+                limit = time.monotonic() + 10
+                while window.busy and time.monotonic() < limit:
+                    application.processEvents()
+                    time.sleep(.01)
+                self.assertFalse(window.busy)
+            wait()
+            fetch.assert_not_called()
+            self.assertTrue(window.personal.isEnabled())
+            window.personal.click()
+            wait()
+            personal.assert_called_once()
+
     def test_qt(self):
         application = ui.QApplication.instance() or ui.QApplication([])
         with patch.object(api, "prepare",return_value={"installed":True}), \
@@ -195,6 +214,11 @@ class Tests(unittest.TestCase):
                 warning.assert_called_once_with(window,"ShotGrid",api.MISSING)
                 fetch.side_effect = None
             self.assertFalse(window.go.isEnabled())
+            self.assertTrue(window.personal.isEnabled())
+            with patch.object(ui.QMessageBox, "question", return_value=ui.QMessageBox.No), \
+                 patch.object(api, "launch_personal") as personal:
+                window.personal.click()
+                personal.assert_not_called()
             window.reload.click()
             wait()
             window.model.setCurrentIndex(1)
@@ -223,7 +247,9 @@ class Tests(unittest.TestCase):
             self.assertNotIn("& $cli", script)
             script=script.replace("$ErrorActionPreference='Stop'",
                 "function Test-Handoff {param($FilePath,$ArgumentList,$WorkingDirectory);"
-                "if($env:OCT_CODEX_API_KEY -ne 'demo-key-test-only') {throw 'wrong key'};"
+                "if($Action -eq 'Personal') {if($env:OCT_CODEX_API_KEY -or $env:OPENAI_BASE_URL "
+                "-or $env:OPENAI_API_KEY -or $env:CODEX_API_KEY){throw 'leaked key'}}"
+                "elseif($env:OCT_CODEX_API_KEY -ne 'demo-key-test-only') {throw 'wrong key'};"
                 "if($env:OCT_FAIL){throw 'simulated failure'} }; $ErrorActionPreference='Stop'")
             (d / "scripts/Gateway.ps1").write_text(script,"utf-8-sig")
             home=d/"home"
@@ -247,6 +273,34 @@ class Tests(unittest.TestCase):
                     with self.assertRaises(api.LaunchError):
                         api.launch(info,"Test/b","low",lambda *_:None)
                     self.assertEqual(text,config.read_text("utf8"))
+                guide = (home / "AGENTS.md").read_bytes()
+                auth = home / "auth.json"
+                auth.write_text("personal-session", "utf8")
+                marker = home / "oct-personal.mode"
+                with patch.dict(os.environ, {"OCT_FAIL":"1"}), self.assertRaises(api.LaunchError):
+                    api.launch_personal(info,lambda *_:None)
+                self.assertFalse(marker.exists())
+                self.assertEqual(text,config.read_text("utf8"))
+                self.assertTrue((home / "oct.key").exists())
+                other = '[model_providers.other]\nbase_url="https://example.org"\n'
+                config.write_text(text+'\n[model_providers.oct_tokenswitch.auth]\nargs=["old"]\n'+other,"utf8")
+                with patch.object(api, "lookup_key") as fetch, patch.dict(os.environ, {
+                        "OPENAI_BASE_URL":"demo","OPENAI_API_KEY":"demo","CODEX_API_KEY":"demo"}):
+                    api.launch_personal(info,lambda *_:None)
+                    fetch.assert_not_called()
+                cleaned=config.read_text("utf8")
+                for value in ("oct_tokenswitch", "192.168.16.66", "model_catalog_json", "Test/a", "OCT_CODEX_API_KEY"):
+                    self.assertNotIn(value,cleaned)
+                self.assertIn(other,cleaned)
+                self.assertIn("D:/demo",cleaned)
+                self.assertTrue(marker.is_file())
+                self.assertFalse((home / "oct.key").exists())
+                self.assertEqual(guide,(home / "AGENTS.md").read_bytes())
+                self.assertEqual(auth.read_text("utf8"),"personal-session")
+                api.launch(info,"Test/a","high",lambda *_:None)
+                self.assertFalse(marker.exists())
+                text=config.read_text("utf8")
+                self.assertIn("oct_tokenswitch",text)
                 with patch.object(api, "sync_knowledge"):
                     (home / "AGENTS.md").write_text("unrelated", "utf8")
                     with self.assertRaisesRegex(api.LaunchError, "全局规则"):

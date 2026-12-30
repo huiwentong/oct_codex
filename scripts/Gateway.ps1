@@ -1,4 +1,4 @@
-﻿param([ValidateSet('Launch')][string]$Action,[Parameter(Mandatory)][string]$HomeDir)
+﻿param([ValidateSet('Launch','Personal')][string]$Action,[Parameter(Mandatory)][string]$HomeDir)
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $env:PSModulePath="$PSHOME\Modules"
@@ -8,6 +8,7 @@ $Offline=$true
 $keyPath=Join-Path $dir 'oct.key'
 $file = Join-Path $dir 'config.toml'
 $history = Join-Path $dir 'oct-gateway-history'
+$modeFile = Join-Path $dir 'oct-personal.mode'
 $utf = [Text.UTF8Encoding]::new($false,$true)
 $choices = @('low','medium','high')
 $labels = @{low='Light';medium='Medium';high='High'}
@@ -85,10 +86,8 @@ function New-GatewayCatalog($id,$effort) {
     foreach ($k in $props.Keys) { Add-Member -InputObject $m -NotePropertyName $k -NotePropertyValue $props[$k] -Force }
     ConvertTo-Json -InputObject @{models=@($m)} -Depth 90
 }
-function New-GatewayConfig($old,$id,$effort,$catalog) {
-    $text = if ($old.config) { $utf.GetString([Convert]::FromBase64String($old.config)).TrimStart([char]0xfeff) } else { '' }
-    if (!$text) {
-        $text=@"
+function Get-OfflineDefaults {
+    return @"
 approval_policy = "on-request"
 sandbox_mode = "workspace-write"
 [analytics]
@@ -96,6 +95,11 @@ enabled = false
 [windows]
 sandbox = "unelevated"
 "@
+}
+function New-GatewayConfig($old,$id,$effort,$catalog) {
+    $text = if ($old.config) { $utf.GetString([Convert]::FromBase64String($old.config)).TrimStart([char]0xfeff) } else { '' }
+    if (!$text) {
+        $text=Get-OfflineDefaults
     }
     $parts = [regex]::new('(?m)^(?=[ \t]*\[)').Split($text,2)
     $root=$parts[0]
@@ -119,6 +123,22 @@ env_key = "OCT_CODEX_API_KEY"
     if ($tables -cmatch '(?m)^[ \t]*\[[ \t]*model_providers\s*\.\s*["'']?oct_tokenswitch["'']?\s*\.') { throw '检测到额外的 OCT 网关子表，已停止以保护原设置。' }
     $lines = @('model = "'+$id+'"'; 'model_provider = "oct_tokenswitch"'; 'model_reasoning_effort = "'+$effort+'"'; 'model_catalog_json = "'+$catalog.Replace('\','/')+'"'; ($root+$tables).TrimEnd(); $provider; '')
     return $lines -join [Environment]::NewLine
+}
+
+function New-PersonalConfig($old) {
+    if (!$old.config) {
+        return ("check_for_update_on_startup = false`nweb_search = `"disabled`"`n" + (Get-OfflineDefaults))
+    }
+    $text=$utf.GetString([Convert]::FromBase64String($old.config)).TrimStart([char]0xfeff)
+    $parts=[regex]::new('(?m)^(?=[ \t]*\[)').Split($text,2)
+    $root=$parts[0]
+    $tables=if ($parts.Length -gt 1) { $parts[1] } else { '' }
+    # Only the OCT launcher owns these model selections when its provider is active.
+    if ($root -cmatch '(?m)^[ \t]*["'']?model_provider["'']?[ \t]*=[ \t]*["'']oct_tokenswitch["'']') {
+        $root=$root -creplace '(?m)^[ \t]*["'']?(model|model_provider|model_catalog_json|model_reasoning_effort|api_key|apikey|sg_api_key|experimental_bearer_token|bearer_token)["'']?[ \t]*=[^\r\n]*(?:\r?\n|\z)',''
+    }
+    $tables=$tables -creplace '(?ms)^[ \t]*\[[ \t]*["'']?model_providers["'']?[ \t]*\.[ \t]*["'']?oct_tokenswitch["'']?[ \t]*(?:\.[^\]\r\n]+)?\][^\n]*(?:\n|\z).*?(?=^[ \t]*\[|\z)',''
+    return ($root+$tables)
 }
 
 function Fail-Launch([string]$message) {
@@ -154,7 +174,8 @@ $appRoot=$request.root
 $key=$request.key
 $id=$request.id
 $effort=$request.effort
-if (!$key -or $key -cnotmatch '^[!-~]+$' -or $id -cnotmatch '^[a-zA-Z0-9_][a-zA-Z0-9_./:+@-]*$' -or $effort -notin $choices) {
+$personal=$Action -eq 'Personal'
+if (!$personal -and (!$key -or $key -cnotmatch '^[!-~]+$' -or $id -cnotmatch '^[a-zA-Z0-9_][a-zA-Z0-9_./:+@-]*$' -or $effort -notin $choices)) {
     Fail-Launch '密钥、模型或思考等级无效。'
 }
 if (Get-Process -Name ChatGPT,Codex -ErrorAction SilentlyContinue | Where-Object {
@@ -164,27 +185,39 @@ $cli="$appRoot\app\resources\codex.exe"
 $desktop="$appRoot\app\ChatGPT.exe"
 if (![IO.File]::Exists($cli)) { Fail-Launch '未找到当前版本的 Codex 核心，无法验证全局规则。' }
 if (![IO.File]::Exists($desktop)) { Fail-Launch '安装程序不完整。' }
-$env:OCT_CODEX_API_KEY=$key
-$env:NO_PROXY=(@('192.168.16.66','127.0.0.1','localhost')+@($env:NO_PROXY -split ','| Where-Object {$_})|Select-Object -Unique) -join ','
+$env:OCT_CODEX_API_KEY=$null
+if (!$personal) {
+    $env:OCT_CODEX_API_KEY=$key
+    $env:NO_PROXY=(@('192.168.16.66','127.0.0.1','localhost')+@($env:NO_PROXY -split ','| Where-Object {$_})|Select-Object -Unique) -join ','
+}
 $env:OPENAI_API_KEY=$null
 $env:OPENAI_BASE_URL=$null
 $env:CODEX_API_KEY=$null
 $old=Get-GatewayState
-$tag=(Get-Date -Format 'yyyyMMddHHmmssfffffff')+'-'+[guid]::NewGuid().ToString('N')
-[void][IO.Directory]::CreateDirectory($history)
-$backup=Join-Path $history "$tag.undo"
-$catalog=Join-Path $history "$tag.json"
-$config=New-GatewayConfig $old $id $effort $catalog
-$json=New-GatewayCatalog $id $effort
-$target=[pscustomobject]@{config=[Convert]::ToBase64String($utf.GetBytes($config));key=$key}
-Save-Snapshot $old $backup
-$check=Read-Snapshot $backup
-if ($check.config -cne $old.config -or $check.key -cne $old.key) { Fail-Launch '原配置备份校验失败。' }
-[IO.File]::WriteAllText($catalog,$json,$utf)
+$wasPersonal=[IO.File]::Exists($modeFile)
+if ($personal) {
+    $config=New-PersonalConfig $old
+    $target=[pscustomobject]@{config=[Convert]::ToBase64String($utf.GetBytes($config));key=$null}
+} else {
+    $tag=(Get-Date -Format 'yyyyMMddHHmmssfffffff')+'-'+[guid]::NewGuid().ToString('N')
+    [void][IO.Directory]::CreateDirectory($history)
+    $backup=Join-Path $history "$tag.undo"
+    $catalog=Join-Path $history "$tag.json"
+    $config=New-GatewayConfig $old $id $effort $catalog
+    $json=New-GatewayCatalog $id $effort
+    $target=[pscustomobject]@{config=[Convert]::ToBase64String($utf.GetBytes($config));key=$key}
+    Save-Snapshot $old $backup
+    $check=Read-Snapshot $backup
+    if ($check.config -cne $old.config -or $check.key -cne $old.key) { Fail-Launch '原配置备份校验失败。' }
+    [IO.File]::WriteAllText($catalog,$json,$utf)
+}
 if ((Get-GatewayState).config -cne $old.config) { Fail-Launch '配置已发生变化，请重新启动。' }
 $failure='配置验证或桌面启动失败，已回退配置。请检查 Codex 安装和配置目录。'
 try {
     Set-GatewayState $target
+    if ($personal -and ([IO.File]::Exists($keyPath) -or (Get-GatewayState).config -cne $target.config)) {
+        throw 'Gateway cleanup failed'
+    }
     & $cli features list 2>&1 | Out-Null
     if ($LASTEXITCODE) {throw 'CLI validation failed'}
     $failure="未能确认 Codex 加载完整全局规则，已回退配置。请检查 $dir 下的 AGENTS.md、覆盖文件和指令长度限制。"
@@ -196,9 +229,13 @@ try {
     $env:PATH="$appRoot\app\resources;$dep\native\git\cmd;$dep\native\powershell;$dep\node\bin;$dep\python;$dep\python\Scripts;$env:PATH"
     $env:NODE_PATH="$dep\node\node_modules"
     [void][IO.Directory]::CreateDirectory("$data\Work")
+    if ($personal -and !$wasPersonal) { [IO.File]::WriteAllText($modeFile,'personal',$utf) }
+    if (!$personal -and $wasPersonal) { [IO.File]::Delete($modeFile) }
     Start-Process -FilePath $desktop -ArgumentList ('--user-data-dir="'+$data+'\Profile"') -WorkingDirectory "$data\Work"
 } catch {
     Set-GatewayState $old
-    [IO.File]::Move($backup,$backup+'.failed')
+    if ($wasPersonal) { [IO.File]::WriteAllText($modeFile,'personal',$utf) }
+    else { [IO.File]::Delete($modeFile) }
+    if (!$personal) { [IO.File]::Move($backup,$backup+'.failed') }
     Fail-Launch $failure
 }
